@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +14,8 @@ import { useSession } from '../../src/store/session.store';
 import { adoptTemplate, fetchTemplate } from '../../src/features/templates/api';
 import type { ProgramTemplate } from '../../src/features/templates/types';
 import { theme } from '../../src/theme';
+import { ExerciseAnimation } from '../../src/features/workouts/components/ExerciseAnimation';
+import { motionFor } from '../../src/features/workouts/animation/motions';
 
 export default function TemplateDetailScreen(): React.JSX.Element {
   const router = useRouter();
@@ -24,6 +27,8 @@ export default function TemplateDetailScreen(): React.JSX.Element {
   const [adopting, setAdopting] = useState(false);
   const [adopted, setAdopted] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // "day:exercise" of the row whose demo is expanded (one at a time).
+  const [openRow, setOpenRow] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token || !id) {
@@ -98,11 +103,32 @@ export default function TemplateDetailScreen(): React.JSX.Element {
               Day {day.dayNumber} · {day.name}
             </Text>
             <Text style={styles.dayFocus}>{day.focus}</Text>
-            {day.exercises.map((ex) => (
-              <Text key={ex} style={styles.exercise}>
-                • {ex}
-              </Text>
-            ))}
+            {day.exercises.map((ex) => {
+              const rowKey = `${day.dayNumber}:${ex}`;
+              const open = openRow === rowKey;
+              return (
+                <Pressable
+                  key={ex}
+                  onPress={() => setOpenRow(open ? null : rowKey)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  accessibilityHint="Shows how to perform this exercise"
+                  style={styles.exerciseRow}
+                >
+                  <View style={styles.exerciseHead}>
+                    <ExerciseAnimation name={ex} size={40} paused />
+                    <Text style={styles.exercise}>{ex}</Text>
+                    <Text style={styles.chevron}>{open ? '▾' : '▸'}</Text>
+                  </View>
+                  {open ? (
+                    <View style={styles.demo}>
+                      <ExerciseAnimation name={ex} size={180} />
+                      <Text style={styles.cue}>{motionFor(ex).cue}</Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </View>
         ))}
 
@@ -161,7 +187,29 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: theme.spacing.sm,
   },
-  exercise: { color: theme.colors.white, fontSize: 14, marginTop: 2 },
+  exerciseRow: {
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+    paddingVertical: theme.spacing.sm,
+  },
+  exerciseHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  exercise: { color: theme.colors.white, fontSize: 14, flex: 1 },
+  chevron: { color: theme.colors.muted, fontSize: 14 },
+  demo: {
+    alignItems: 'center',
+    marginTop: theme.spacing.sm,
+  },
+  cue: {
+    color: theme.colors.muted,
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+    marginTop: theme.spacing.sm,
+  },
   spacer: { height: theme.spacing.sm },
   error: { color: theme.colors.red, fontSize: 13, marginTop: theme.spacing.md },
   success: {

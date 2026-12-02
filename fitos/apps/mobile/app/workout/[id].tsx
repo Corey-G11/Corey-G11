@@ -23,6 +23,12 @@ import type {
   Exercise,
   WorkoutLogDetail,
 } from '../../src/features/workouts/types';
+import { ExerciseAnimation } from '../../src/features/workouts/components/ExerciseAnimation';
+import { motionFor } from '../../src/features/workouts/animation/motions';
+
+function titleCase(s: string): string {
+  return s.replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export default function WorkoutDetailScreen(): React.JSX.Element {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -52,7 +58,12 @@ export default function WorkoutDetailScreen(): React.JSX.Element {
       ]);
       setLog(detail);
       setExercises(ex);
-      if (!exerciseId && ex.length > 0) setExerciseId(ex[0].id);
+      if (!exerciseId && ex.length > 0) {
+        // Resume on the exercise you were last logging, else the first one.
+        const last = detail.exercise_logs[detail.exercise_logs.length - 1];
+        const resume = last && ex.some((e) => e.id === last.exercise_id);
+        setExerciseId(resume ? last.exercise_id : ex[0].id);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load workout');
     } finally {
@@ -69,6 +80,37 @@ export default function WorkoutDetailScreen(): React.JSX.Element {
     () => (log ? log.exercise_logs.length : 0),
     [log],
   );
+
+  const selected = useMemo(
+    () => exercises.find((e) => e.id === exerciseId) ?? null,
+    [exercises, exerciseId],
+  );
+
+  // Logged sets grouped by exercise (in the order first performed), each set
+  // numbered within its own exercise.
+  const loggedGroups = useMemo(() => {
+    const groups: {
+      exerciseId: string;
+      name: string;
+      muscle: string | null;
+      sets: WorkoutLogDetail['exercise_logs'];
+    }[] = [];
+    for (const set of log?.exercise_logs ?? []) {
+      let g = groups.find((x) => x.exerciseId === set.exercise_id);
+      if (!g) {
+        const ex = exercises.find((e) => e.id === set.exercise_id);
+        g = {
+          exerciseId: set.exercise_id,
+          name: set.exercise_name ?? ex?.name ?? 'Exercise',
+          muscle: ex?.target_muscle_group ?? null,
+          sets: [],
+        };
+        groups.push(g);
+      }
+      g.sets.push(set);
+    }
+    return groups;
+  }, [log, exercises]);
 
   const onAddSet = useCallback(async () => {
     if (!token || !id || !exerciseId || saving) return;
@@ -183,6 +225,34 @@ export default function WorkoutDetailScreen(): React.JSX.Element {
             </ScrollView>
           </View>
 
+          {selected ? (
+            <View style={styles.exerciseCard}>
+              <ExerciseAnimation
+                name={selected.name}
+                muscleGroup={selected.target_muscle_group}
+                size={140}
+              />
+              <View style={styles.exerciseInfo}>
+                <Text style={styles.exerciseName}>{selected.name}</Text>
+                <View style={styles.tagRow}>
+                  {selected.target_muscle_group ? (
+                    <Text style={[styles.tag, styles.tagMuscle]}>
+                      {titleCase(selected.target_muscle_group)}
+                    </Text>
+                  ) : null}
+                  {selected.equipment_required ? (
+                    <Text style={styles.tag}>
+                      {titleCase(selected.equipment_required)}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={styles.cue}>
+                  {motionFor(selected.name, selected.target_muscle_group).cue}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           <Input
             label="Reps"
             value={reps}
@@ -215,16 +285,24 @@ export default function WorkoutDetailScreen(): React.JSX.Element {
           <Text style={[styles.sectionLabel, styles.sectionSpacer]}>
             Logged Sets
           </Text>
-          {log && log.exercise_logs.length > 0 ? (
-            log.exercise_logs.map((s) => (
-              <View key={s.id} style={styles.setRow}>
-                <Text style={styles.setName}>
-                  {s.exercise_name ?? 'Exercise'}
-                </Text>
-                <Text style={styles.setDetail}>
-                  {s.actual_reps} reps · {s.weight_kg} kg
-                  {s.rpe != null ? ` · RPE ${s.rpe}` : ''}
-                </Text>
+          {loggedGroups.length > 0 ? (
+            loggedGroups.map((g) => (
+              <View key={g.exerciseId} style={styles.setRow}>
+                <View style={styles.setHeader}>
+                  <ExerciseAnimation
+                    name={g.name}
+                    muscleGroup={g.muscle}
+                    size={44}
+                    paused
+                  />
+                  <Text style={styles.setName}>{g.name}</Text>
+                </View>
+                {g.sets.map((s, i) => (
+                  <Text key={s.id} style={styles.setDetail}>
+                    Set {i + 1} · {s.actual_reps} reps · {Number(s.weight_kg)} kg
+                    {s.rpe != null ? ` · RPE ${Number(s.rpe)}` : ''}
+                  </Text>
+                ))}
               </View>
             ))
           ) : (
@@ -338,15 +416,71 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     marginBottom: theme.spacing.sm,
   },
+  setHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+  },
   setName: {
     color: theme.colors.white,
     fontSize: 15,
     fontWeight: '600',
+    flexShrink: 1,
   },
   setDetail: {
     color: theme.colors.muted,
     fontSize: 13,
     marginTop: 2,
+  },
+  exerciseCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.md,
+    backgroundColor: theme.colors.card,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+  },
+  exerciseInfo: {
+    flex: 1,
+    minWidth: 120,
+  },
+  exerciseName: {
+    color: theme.colors.white,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  tagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    marginTop: theme.spacing.sm,
+  },
+  tag: {
+    fontFamily: 'monospace',
+    fontSize: 10,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    color: theme.colors.muted,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radius.full,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 2,
+    overflow: 'hidden',
+  },
+  cue: {
+    color: theme.colors.muted,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: theme.spacing.sm,
+  },
+  tagMuscle: {
+    color: theme.colors.emerald,
+    borderColor: theme.colors.emerald,
   },
   muted: {
     color: theme.colors.muted,
